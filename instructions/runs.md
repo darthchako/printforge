@@ -1,0 +1,1 @@
+.\pf.ps1 go --image D:/3D/2D/Percha.jpg --desc "I would like a hanger like the one in the photo, but instead of a bow shape at the top, I want it to be in the silhouette of a unicorn, and instead of the name <Maleah>, I would like you to use <Alba>" --colors off

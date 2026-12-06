@@ -1,0 +1,9 @@
+jobs/*/
+!jobs/.gitkeep
+inbox/*
+!inbox/.gitkeep
+__pycache__/
+*.pyc
+.venv/
+.claude/skills
+results/*/

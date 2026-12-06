@@ -1,0 +1,2 @@
+date,job,job_type,builder,qa,iterations,outcome
+2026-12-06,20261206-205535-wall-hook-for-a-20-mm-towel-ra,functional,claude,gemini,1,PASS

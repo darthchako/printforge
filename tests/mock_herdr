@@ -1,0 +1,43 @@
+#!/usr/bin/env python3
+# Mock herdr CLI: fakes agents by writing the files each task expects.
+import sys, json, re, os, pathlib, subprocess
+a = sys.argv[1:]
+log = open(os.environ.get("MOCK_DIR","/tmp")+"/mock_calls.log", "a"); log.write(" ".join(a) + "\n")
+st = pathlib.Path(os.environ.get("MOCK_DIR","/tmp"))/"mock_state.json"
+S = json.loads(st.read_text()) if st.exists() else {"agents": {}, "n": 0}
+def save(): st.write_text(json.dumps(S))
+def out(o): print(json.dumps(o)); save()
+S["n"] += 1; n = S["n"]
+if a[:2] == ["workspace", "create"]: out({"result": {"workspace": {"workspace_id": "w9"}, "root_pane": {"pane_id": f"w9:p{n}"}}})
+elif a[:2] == ["workspace", "list"]: out({"result": [{"workspace_id": "w9"}]})
+elif a[:2] == ["tab", "create"]: out({"result": {"tab": {"tab_id": f"w9:t{n}"}, "root_pane": {"pane_id": f"w9:p{n}"}}})
+elif a[:2] == ["pane", "run"]: out({"result": "ok"})
+elif a[:2] == ["agent", "start"]: S["agents"][a[2]] = a[a.index("--kind")+1]; out({"result": {"state": "idle"}})
+elif a[:2] == ["agent", "get"]:
+    if a[2] in S["agents"]: out({"result": {"state": "idle"}})
+    else: save(); sys.exit(1)
+elif a[:2] == ["agent", "read"]: print("..."); save()
+elif a[:2] == ["agent", "prompt"]:
+    name, text = a[2], a[3]
+    m = re.search(r"task file (\S+)", text)
+    root = os.environ["PF_ROOT"]
+    if m:
+        task = m.group(1); tp = pathlib.Path(root, task); body = tp.read_text()
+        job = re.search(r"Job: `([^`]+)`", body).group(1); J = pathlib.Path(root, job)
+        kind = S["agents"][name]; base = tp.name
+        if base.startswith("propose"): (J/"plans"/f"{kind}.md").write_text(f"plan by {kind}")
+        elif base.startswith("critique"): (J/"critiques"/f"{kind}.md").write_text("critique")
+        elif base == "judge.md":
+            (J/"plan.md").write_text("final plan")
+            (J/"plan.json").write_text(json.dumps({"job_type":"multicolor_figure","builder":"codex","route":"gen3d","colors":{"mode":"kmeans","n":5},"needs_human":False,"questions":[]}))
+        elif base in ("build.md",) or base.startswith("fix"):
+            o = J/"out"; R = root
+            subprocess.run(f"python3 {R}/tools/demo_mesh.py --out-dir {J}/work >/dev/null && python3 {R}/tools/mesh_check.py {J}/work/figure.ply --repair --target-height 70 --export {J}/work/scaled.ply --out {o}/report.json >/dev/null; python3 {R}/tools/reduce_colors.py {J}/work/scaled.ply --mode kmeans --subdivide 1.2 --out-dir {o} >/dev/null && python3 {R}/tools/make_3mf.py {o}/colored.ply --out {o}/model.3mf >/dev/null && python3 {R}/tools/render_views.py {o}/colored.ply --colors --out-dir {o} >/dev/null && python3 {R}/tools/print_params.py {o}/report.json --job-type multicolor_figure --palette {o}/palette.json --out-dir {o} >/dev/null", shell=True)
+            (J/"notes.md").write_text("## Learnings\n- mock")
+        elif base.startswith("qa-"):
+            it = int(re.search(r"qa-(\d+)", base).group(1))
+            (J/"qa"/f"iter-{it}.md").write_text("VERDICT: FAIL\nfix eyes" if it == 1 else "VERDICT: PASS\n")
+        elif base == "summary.md": (J/"summary.md").write_text("summary")
+        elif base == "retro.md": (J/"retro.md").write_text("retro")
+    out({"result": {"state": "idle"}})
+else: out({"result": {}})
