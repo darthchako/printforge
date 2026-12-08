@@ -34,7 +34,20 @@ def take_lock():
             break
         except (FileExistsError, PermissionError):  # Windows: lock being deleted -> EACCES
             time.sleep(0.02)
-    atexit.register(lambda: LOCK.unlink(missing_ok=True))
+    atexit.register(lambda: retry(lambda: LOCK.unlink(missing_ok=True)))
+
+
+def retry(fn, tries=100):
+    """Windows: a file another process (or the virus scanner) has open for a moment
+    cannot be replaced or deleted (PermissionError). Wait and try again."""
+    import time
+    for i in range(tries):
+        try:
+            return fn()
+        except PermissionError:
+            if i == tries - 1:
+                raise
+            time.sleep(0.02)
 
 
 take_lock()
@@ -53,7 +66,7 @@ def load_state():
 def save_state():
     tmp = st.with_name(f"{st.name}.{os.getpid()}.tmp")
     tmp.write_text(json.dumps(S), encoding="utf-8")
-    os.replace(tmp, st)  # atomic
+    retry(lambda: os.replace(tmp, st))  # atomic
 
 
 S = load_state()
@@ -91,12 +104,12 @@ def fake_agent(name, text):
         (J / "plans" / f"{kind}.md").write_text(f"plan by {kind}", encoding="utf-8")
     elif base.startswith("critique"):
         (J / "critiques" / f"{kind}.md").write_text("critique", encoding="utf-8")
-    elif base == "judge.md":
+    elif base == "judge.md" or base.startswith("replan"):
         (J / "plan.md").write_text("final plan", encoding="utf-8")
         (J / "plan.json").write_text(json.dumps({
             "job_type": "multicolor_figure", "builder": "codex", "route": "gen3d",
             "colors": {"mode": "kmeans", "n": 5}, "needs_human": False, "questions": []}), encoding="utf-8")
-    elif base == "build.md" or base.startswith("fix"):
+    elif base.startswith(("build", "fix", "revise")):
         o, w, T = J / "out", J / "work", root / "tools"
         tool(T / "demo_mesh.py", "--out-dir", w)
         tool(T / "mesh_check.py", w / "figure.ply", "--repair", "--target-height", "70", "--export", w / "scaled.ply",

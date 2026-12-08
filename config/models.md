@@ -54,7 +54,9 @@ roles:
   qa: gemini                         # must differ from the builder; the conductor swaps if equal
   qa_fallback: claude
   librarian: claude                  # updates knowledge/*.md after each job (D)
-  max_build_iterations: 3
+  max_build_iterations: 3          # QA verdicts per build (and per review round)
+  human_review: true                 # pause after QA so you approve or revise (pf approve / pf revise);
+                                     # a request can override it with `review: off` (pf go --review off)
   prompt_timeout_ms: 1800000         # 30 min per agent turn
 
 # 3D generation backends used by tools/gen3d.py (organic shapes, figures, image input).
@@ -90,6 +92,7 @@ disabled, the judge picks the best enabled agent instead.
 | Figure / character / bust / organic shape | photo or description | gen3d backend → repair → scale → base | claude (orchestrates tools) | LLMs cannot sculpt organic shapes in code; a 3D generator can |
 | Multicolour figure | photo | gen3d with texture → colour reduction → painted 3MF | claude | Needs texture-to-filament mapping |
 | Lithophane / relief / sign / logo | image, text | heightmap or 2D extrude in code | codex | Pure geometry maths |
+| Flat part with a recognisable shape (hanger topper, keychain, cookie cutter, silhouette sign) | photo, reference, description | CAD frame + traced outline (`outline-2d`: person's image, emoji or gen3d side view), extrude | claude | Shapes typed as coordinates come out unrecognisable; tracing a designed source does not |
 | Hybrid (organic + functional, e.g. figure on a stand with a screw hole) | mixed | gen3d for organic part + CAD for functional part, boolean union | claude | Two routes merged |
 
 ## Scoreboard (librarian updates this)
@@ -97,7 +100,7 @@ disabled, the judge picks the best enabled agent instead.
 | Job type | Builder | Jobs | First-pass QA pass | Avg iterations | Notes |
 |---|---|---|---|---|---|
 | functional | codex | 0 | – | – | |
-| functional | claude | 1 | 100 % (1/1) | 1.0 | 20261206-205535-wall-hook-for-a-20-mm-towel-ra: wall hook, build123d; QA gemini 9/10 fidelity, 10/10 printability |
+| functional | claude | 2 | 50 % (1/2) | 1.5 | 20261206-205535-wall-hook-for-a-20-mm-towel-ra: wall hook, build123d; QA gemini 9/10 fidelity, 10/10 printability. 20261206-223654-i-would-like-a-hanger-like-the: flat hanger with unicorn top + script name, shapely+build123d; iter 1 FAIL (hook lip cut away, unicorn unclear), iter 2 PASS 8/10 fidelity, 10/10 printability |
 | figure | claude | 0 | – | – | |
 
 When one builder clearly beats another for a job type after ~5 jobs, the

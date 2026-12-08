@@ -7,6 +7,8 @@ Must run inside a herdr pane (HERDR_ENV=1). Re-running resumes after the last
 finished phase. Works the same on Windows (PowerShell panes), macOS and Linux.
 
 Phases: council (A) -> judge picks plan + builder (B) -> build -> QA loop ->
+        human review (pauses; `pf approve` / `pf revise` resume it; each revise
+        round = builder revision or re-plan, then the QA loop again) ->
         finalize (views F, params G, colours H, optional slice) -> summary ->
         retrospective (D)
 
@@ -224,6 +226,12 @@ class Herdr:
     def agent_stop(self, name):
         self.call("agent", "send-keys", name, "ctrl+c", check=False)
 
+    def send_keys(self, name, *keys):
+        """Press keys in an agent's pane, e.g. "1" or "enter" to answer a permission
+        dialog from the web UI (web/server.py)."""
+        for k in keys:
+            self.call("agent", "send-keys", name, k)
+
 
 # =========================================================================== job
 class JobFailed(RuntimeError):
@@ -440,6 +448,90 @@ class Job:
             log(f"tool {args[0]} failed: {r.stderr.strip()[:300]}")
         return r.returncode
 
+    # QA loop and human review ----------------------------------------------------------
+    def qa_loop(self, builder, bname, qa, qname):
+        """QA the current build; on FAIL let the builder fix it, up to max_build_iterations
+        verdicts. QA files are numbered across the whole job (qa/iter-1.md, -2, ...), so
+        review rounds continue the count. Returns (outcome, last iteration number)."""
+        max_it = int(self.roles.get("max_build_iterations", 3))
+        preview = self.dir / "out" / "preview.png"
+        done_its = [int(p.stem.split("-")[1]) for p in (self.dir / "qa").glob("iter-*.md")
+                    if p.stem.split("-")[1].isdigit()]
+        it = first = max(done_its, default=0) + 1
+        while True:
+            verdict = self.dir / "qa" / f"iter-{it}.md"
+            if not self.run_task(qname, self.render("qa.md", qa, f"qa-{it}.md", ITER=it), verdict):
+                self.fail("QA wrote no verdict")
+            lines = verdict.read_text(encoding="utf-8").splitlines()
+            if lines and "PASS" in lines[0]:
+                return "PASS", it
+            if it - first + 1 >= max_it:
+                return "FAIL", it
+            it += 1
+            preview.unlink(missing_ok=True)
+            if not self.run_task(bname, self.render("fix.md", builder, f"fix-{it}.md", ITER=it, PREV=it - 1), preview):
+                self.fail("builder fix produced no preview")
+
+    def review_enabled(self):
+        """`review: off` in request.md (or roles.human_review: false) skips the human review."""
+        opt = (self._request_option("review") or "").lower()
+        if opt in ("off", "no", "false", "0"):
+            return False
+        if opt in ("on", "yes", "true", "1"):
+            return True
+        return self.roles.get("human_review", True) is not False
+
+    def next_review_round(self):
+        """(n, "revise" | "replan") for the oldest review/round-<n>.md without a .done file."""
+        rdir = self.dir / "review"
+        rounds = sorted((int(p.stem.split("-")[1]), p) for p in rdir.glob("round-*.md")
+                        if p.stem.split("-")[1].isdigit()) if rdir.exists() else []
+        for n, p in rounds:
+            if not (rdir / f"round-{n}.done").exists():
+                head = p.read_text(encoding="utf-8").splitlines()[:6]
+                return n, ("replan" if any(l.strip().lower() == "mode: replan" for l in head) else "revise")
+        return None
+
+    def ask_for_review(self):
+        """Write REVIEW.md, set STATUS to waiting and notify. The job stops here until the
+        person runs `pf approve` or `pf revise` (both resume it)."""
+        out, rdir = self.dir / "out", self.dir / "review"
+        outcome, it = (self.dir / ".build_result").read_text(encoding="utf-8").split()
+        rounds = sorted(rdir.glob("round-*.md")) if rdir.exists() else []
+        L = [f"# Review: {self.id}", "",
+             f"Build ready for your review (review round {len(rounds) + 1}). "
+             f"QA: **{outcome}** after {it} iteration(s).", "", "## Look at", ""]
+        for f in ["preview.png", *sorted(p.name for p in out.glob("*.png") if p.name != "preview.png")]:
+            if (out / f).exists():
+                L.append(f"- `{self.rel}/out/{f}`")
+        try:
+            rep = json.loads((out / "report.json").read_text(encoding="utf-8"))
+            target = self.plan().get("target_bbox_mm")
+            L += ["", "## Size", "", f"- built: {' x '.join(str(v) for v in rep.get('bbox_mm', []))} mm"
+                  + (f"   (plan: {' x '.join(str(v) for v in target)} mm)" if target else ""),
+                  f"- watertight: {rep.get('watertight')}, fits the plate: {rep.get('fits_bed')}"]
+        except (OSError, ValueError):
+            pass
+        verdicts = sorted((self.dir / "qa").glob("iter-*.md"), key=lambda p: int(p.stem.split("-")[1]))
+        if verdicts:
+            head = verdicts[-1].read_text(encoding="utf-8").splitlines()[:7]
+            L += ["", f"## Last QA ({verdicts[-1].name})", "", *[f"> {l}" for l in head]]
+        if rounds:
+            L += ["", "## Your earlier rounds", ""]
+            for r in rounds:
+                body = [l for l in r.read_text(encoding="utf-8").splitlines()[2:] if l.strip()]
+                L.append(f"- {r.stem}: {(body[0] if body else '')[:150]}")
+        L += ["", "## Your answer (PowerShell, in the project folder)", "",
+              f"- happy with it:  `.\\pf.ps1 approve {self.id}`",
+              f"- change it:      `.\\pf.ps1 revise {self.id} \"what to change\" [--image sketch.png]`",
+              f"- wrong approach: `.\\pf.ps1 revise {self.id} \"what is wrong\" --replan`  (the judge re-plans)",
+              "", "Be concrete: what you see, what you want instead, and what to keep. "
+              "An image (sketch, photo, a model you like) helps more than words."]
+        (self.dir / "REVIEW.md").write_text("\n".join(L) + "\n", encoding="utf-8")
+        self.status(f"waiting: review {self.rel}/REVIEW.md, then .\\pf.ps1 approve {self.id} "
+                    f"or .\\pf.ps1 revise {self.id} \"...\"")
+        self.notify(f"ready for your review (QA {outcome}): {self.rel}/REVIEW.md")
+
     # phases --------------------------------------------------------------------------
     def run(self):
         agents_cfg = pflib.enabled_agents(self.models)
@@ -491,38 +583,63 @@ class Job:
             return
 
         # build + QA loop -------------------------------------------------------------
-        builder = plan.get("builder") if plan.get("builder") in agents_cfg else judge
-        qa = pick(self.roles.get("qa"), judge)
-        if qa == builder:
-            qa = pick(self.roles.get("qa_fallback"), judge)
-        if qa == builder:
-            qa = next((k for k in council if k != builder), builder)
-        bname, qname = f"build-{builder}-{self.s}", f"qa-{qa}-{self.s}"
-        max_it = int(self.roles.get("max_build_iterations", 3))
+        def crew(plan):
+            builder = plan.get("builder") if plan.get("builder") in agents_cfg else judge
+            qa = pick(self.roles.get("qa"), judge)
+            if qa == builder:
+                qa = pick(self.roles.get("qa_fallback"), judge)
+            if qa == builder:
+                qa = next((k for k in council if k != builder), builder)
+            return builder, qa, f"build-{builder}-{self.s}", f"qa-{qa}-{self.s}"
+
+        builder, qa, bname, qname = crew(plan)
         result_file = self.dir / ".build_result"
+        preview = self.dir / "out" / "preview.png"
 
         if not self.done("build"):
             self.ensure_agent(bname, builder)
             self.ensure_agent(qname, qa)
-            preview = self.dir / "out" / "preview.png"
+            preview.unlink(missing_ok=True)
             if not self.run_task(bname, self.render("build.md", builder, "build.md"), preview):
                 self.fail("builder produced no preview")
-            it, outcome = 1, "FAIL"
-            while True:
-                verdict = self.dir / "qa" / f"iter-{it}.md"
-                if not self.run_task(qname, self.render("qa.md", qa, f"qa-{it}.md", ITER=it), verdict):
-                    self.fail("QA wrote no verdict")
-                if "PASS" in verdict.read_text(encoding="utf-8").splitlines()[0]:
-                    outcome = "PASS"
-                    break
-                if it >= max_it:
-                    break
-                it += 1
-                preview.unlink(missing_ok=True)
-                if not self.run_task(bname, self.render("fix.md", builder, f"fix-{it}.md", ITER=it, PREV=it - 1), preview):
-                    self.fail("builder fix produced no preview")
+            outcome, it = self.qa_loop(builder, bname, qa, qname)
             result_file.write_text(f"{outcome} {it}", encoding="utf-8")
             self.mark("build")
+
+        # human review: the person approves, or sends the design back -----------------------
+        if not self.done("review"):
+            if not self.review_enabled():
+                self.mark("review")
+            else:
+                while (rnd := self.next_review_round()) is not None:
+                    n, mode = rnd
+                    log(f"review round {n}: {mode}")
+                    if mode == "replan":
+                        jname = f"plan-{judge}-{self.s}"
+                        self.ensure_agent(jname, judge)
+                        shutil.copy2(self.dir / "plan.md", self.dir / "plans" / f"plan-before-round-{n}.md")
+                        shutil.copy2(self.dir / "plan.json", self.dir / "plans" / f"plan-before-round-{n}.json")
+                        (self.dir / "plan.json").unlink()
+                        if not self.run_task(jname, self.render("replan.md", judge, f"replan-{n}.md", ROUND=n),
+                                             self.dir / "plan.json"):
+                            self.fail(f"judge did not re-plan after review round {n}")
+                        plan = self.plan()
+                        builder, qa, bname, qname = crew(plan)
+                        task = self.render("build.md", builder, f"build-round-{n}.md")
+                    else:
+                        task = self.render("revise.md", builder, f"revise-{n}.md", ROUND=n)
+                    self.ensure_agent(bname, builder)
+                    self.ensure_agent(qname, qa)
+                    preview.unlink(missing_ok=True)
+                    if not self.run_task(bname, task, preview):
+                        self.fail(f"builder produced no preview in review round {n}")
+                    outcome, it = self.qa_loop(builder, bname, qa, qname)
+                    result_file.write_text(f"{outcome} {it}", encoding="utf-8")
+                    (self.dir / "review" / f"round-{n}.done").write_text(f"{outcome} {it}\n", encoding="utf-8")
+                if not (self.dir / "review" / "APPROVED").exists():
+                    self.ask_for_review()
+                    return
+                self.mark("review")
         outcome, iters = result_file.read_text(encoding="utf-8").split()
 
         # finalize (deterministic) -------------------------------------------------------
@@ -545,10 +662,15 @@ class Job:
         # D) retrospective ---------------------------------------------------------------
         if not self.done("metrics"):
             runs = ROOT / "knowledge" / "runs.csv"
-            if not runs.exists():
-                runs.write_text("date,job,job_type,builder,qa,iterations,outcome\n", encoding="utf-8")
-            with open(runs, "a", encoding="utf-8") as fh:
-                fh.write(f"{datetime.now():%Y-%m-%d},{self.id},{plan.get('job_type', '')},{builder},{qa},{iters},{outcome}\n")
+            header = "date,job,job_type,builder,qa,iterations,outcome,review_rounds"
+            lines = runs.read_text(encoding="utf-8").splitlines() if runs.exists() else [header]
+            if lines and not lines[0].endswith(",review_rounds"):
+                lines[0] = lines[0] + ",review_rounds"     # older file: add the column
+            lines = [l for l in lines if f",{self.id}," not in l]  # a revised job replaces its row
+            n_rounds = len(list((self.dir / "review").glob("round-*.done"))) if (self.dir / "review").exists() else 0
+            lines.append(f"{datetime.now():%Y-%m-%d},{self.id},{plan.get('job_type', '')},{builder},{qa},"
+                         f"{iters},{outcome},{n_rounds}")
+            runs.write_text("\n".join(lines) + "\n", encoding="utf-8")
             self.mark("metrics")
         if not self.done("retro"):
             lib = pick(self.roles.get("librarian"), judge)
@@ -589,8 +711,12 @@ def herdr_reachable():
 def require_herdr_env():
     ok, how = herdr_reachable()
     if not ok:
-        raise SystemExit("Cannot reach herdr (" + how + "). Start herdr (the app or `herdr` in a terminal) "
-                         "and run this from one of its panes.")
+        if "server_not_running" in how:
+            raise SystemExit("The herdr server is not running (it stops when its session is quit or the PC "
+                             "restarts; the herdr app alone does not start it). Start it: open a terminal and "
+                             "run `herdr`, then run the PrintForge command again.")
+        raise SystemExit("Cannot reach herdr (" + how + "). Start herdr (`herdr` in a terminal) "
+                         "and run this again.")
     log(f"herdr: {how}")
 
 

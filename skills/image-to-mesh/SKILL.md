@@ -31,6 +31,9 @@ LLMs cannot sculpt organic shapes in code. Use a 3D generator through
      separately with `--prompt` and unioning it onto the photo-based mesh
      instead: it keeps the likeness.
    - Both: do the organic part first, then the geometric part.
+   - **Flat part** (hanger, keychain, sign, cookie cutter): the "organic" piece
+     is a 2D outline. Use skill `outline-2d` (trace an image, emoji or a
+     generated mesh's side view), not a 3D generation.
    No image-editing backend is configured, so do not plan to edit the photo.
 2. **Generate**:
    `python tools/gen3d.py --image work/clean.png --out work/raw.glb`

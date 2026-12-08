@@ -1,1 +1,6 @@
 .\pf.ps1 go --image D:/3D/2D/Percha.jpg --desc "I would like a hanger like the one in the photo, but instead of a bow shape at the top, I want it to be in the silhouette of a unicorn, and instead of the name <Maleah>, I would like you to use <Alba>" --colors off
+
+
+.\pf.ps1 revise hanger "The unicorn does not read as a unicorn and the frame looks crude next to the photo. Trace the unicorn from an emoji or a proper silhouette, and trace the frame from the reference photo so the curves, end shapes and notches match it." --image "D:\3D\2D\unicorn.jpg" --replan
+
+.\pf.ps1 revise hanger "In general de desgin is much better, but we have a few things that we need to fix. the position and the extension of the horn, disallow the hanger to fit in the space of the closet betwwen the metal tube and the top of closet which is 4.8 cm, the hanger needs to fit easily there. Additionaly, we need to modify the exterion of the size of the hanger horizontally to 28 cm, and be able to still fit in the max area of the printer" --replan

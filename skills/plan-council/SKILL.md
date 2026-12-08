@@ -23,7 +23,11 @@ Look at the request and every file in `input/` (open images; for 3D files run
    or organic and route it as `image-to-mesh` step 1b says. If two inputs
    contradict each other, say which wins and why.
 3. **Route** – step-by-step geometry route (CAD script / gen3d backend / mesh ops),
-   naming the tools and skills.
+   naming the tools and skills. Any recognisable outline (animal, character,
+   bow, logo) or a shape copied from a reference photo comes from tracing
+   (`outline-2d`: the person's image, an emoji, or a generated mesh): name the
+   source. Never plan "draw it with Bezier control points".
+   When recreating from a reference, say which features must match it.
 4. **Size and orientation** – final bounding box in mm and how it sits on the plate.
 5. **Colour** – single, or multicolour with N ≤ `max_colors` and which slots.
 6. **Print strategy** – layer height, supports, material (refer to `print-params`).

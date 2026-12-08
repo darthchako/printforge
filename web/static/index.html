@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PrintForge</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='3' y='19' width='26' height='9' rx='2' fill='%23e8590c'/%3E%3Cpath d='M9 19 L13 6 H19 L23 19Z' fill='%23f59f00'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/static/style.css">
+  <!-- three.js for the 3D viewer only; everything else works offline -->
+  <script type="importmap">
+  {"imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+  }}
+  </script>
+  <script type="module" src="/static/app.js"></script>
+</head>
+<body>
+  <header class="top">
+    <a class="brand" href="#/jobs"><span class="logo"></span>PrintForge</a>
+    <nav id="nav">
+      <a href="#/jobs" data-nav="jobs">Jobs</a>
+      <a href="#/new" data-nav="new">New job</a>
+      <a href="#/config" data-nav="config">Config</a>
+      <a href="#/knowledge" data-nav="knowledge">Knowledge</a>
+      <a href="#/system" data-nav="system">System</a>
+    </nav>
+    <div class="spacer"></div>
+    <button id="notify-btn" class="ghost small" title="Browser notifications when a job needs you">Alerts: off</button>
+    <a id="herdr-pill" class="pill" href="#/system" title="herdr status">herdr …</a>
+  </header>
+  <main id="main"></main>
+  <div id="toasts"></div>
+  <div id="modal" class="modal" hidden></div>
+</body>
+</html>

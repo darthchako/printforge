@@ -10,6 +10,7 @@ request ──► council (Claude · Codex · Gemini propose, then critique)   A
         ──► judge writes plan.md/plan.json and picks the builder        B
         ──► builder (best model for the job type + skills)              B, C
         ──► QA by a different model ──► fix loop (max 3)
+        ──► you review it: approve, or revise (with text/images) ──► builder or re-plan, QA again
         ──► previews (3 views + sheet) · print params · colour reduction F, G, H
         ──► optional Bambu Studio CLI slice
         ──► librarian updates knowledge/ and the routing scoreboard     D
@@ -29,10 +30,28 @@ pip install -r requirements.txt
 # inside a herdr pane, in this folder:
 .\pf.ps1 selftest             # herdr + every agent CLI
 .\pf.ps1 go --image photo.jpg --desc "bust of my dad" --size "120 mm tall" --colors kmeans
+.\pf.ps1 review last          # the job pauses for your review: look at the preview
+.\pf.ps1 revise last "make the horn longer" --image sketch.png    # or --replan
+.\pf.ps1 approve last         # finish: 3MF, slice, summary
 .\pf.ps1 watch                # or: drop folders into inbox\
 ```
 
 On macOS/Linux use `./pf` instead of `.\pf.ps1`.
+
+### Web UI
+
+```powershell
+.\pf.ps1 web                  # opens http://127.0.0.1:8765/  (herdr must be running)
+.\pf.ps1 web --mock           # try it with a fake herdr: no agents, no tokens
+```
+
+Everything above, from a browser: write a request with drag-and-drop images and 3D
+files (each with a note on what it is for), run and stop jobs, watch the pipeline,
+the conductor log and every agent's herdr pane live (and answer a permission dialog
+with a key press), look at the outputs in a 3D viewer, approve or send a design back
+with sketches, record print feedback, edit `config/*.md` with forms (comments are
+kept, every save is validated and backed up), and run the self-tests. Browser alerts
+tell you when a job needs you. It listens on this computer only and has no login.
 
 ## Where things live
 

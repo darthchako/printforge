@@ -5,7 +5,7 @@ config or docs), not running a job. It records how the project was built, what
 is verified, how to test, and what is still open. Keep it current: when you
 finish a change, update the "Status" and "Open items" sections.
 
-Last updated: 2026-12-06 (Claude Code session: first real job post-mortem, herdr 0.9.5 state fix, auto modes).
+Last updated: 2026-12-08 (Claude Code session: web UI `pf web`).
 
 ## The owner's setup
 
@@ -33,11 +33,13 @@ Plus: fully automated in herdr, runnable from the herdr GUI.
 ## Architecture
 
 ```
-pf.ps1 / pf  ->  pf.py (CLI: new, go, run, answer, status, follow, watch,
-                  feedback, learn, agents, setup, selftest, dryrun)
+pf.ps1 / pf  ->  pf.py (CLI: new, go, run, answer, review, approve, revise, status,
+                  follow, watch, feedback, learn, agents, setup, selftest, dryrun, web)
+web/server.py (pf web) -> runs the same `pf.py` commands as child processes
                      |
                      v
               herdr/conductor.py   Job.run(): council -> judge -> build/QA loop
+                     |              -> human review (pause; approve | revise rounds)
                      |              -> finalize -> summary -> metrics -> retro
                      |   Herdr class = every herdr CLI call (only place to fix flags)
                      v
@@ -47,7 +49,7 @@ pf.ps1 / pf  ->  pf.py (CLI: new, go, run, answer, status, follow, watch,
                      |
                      v
               tools/*.py (mesh_check, render_views, reduce_colors, make_3mf,
-              print_params, gen3d, slice, cfg, demo_mesh) ; pflib.py = shared
+              print_params, gen3d, trace_outline, slice, cfg, demo_mesh) ; pflib.py = shared
 ```
 
 - Agents talk only through files in `jobs/<id>/` (decision D2).
@@ -64,6 +66,7 @@ pf.ps1 / pf  ->  pf.py (CLI: new, go, run, answer, status, follow, watch,
 .\pf.ps1 selftest --tools     # Python pipeline, no AI
 .\pf.ps1 dryrun               # whole job with tests/mock_herdr.py, no tokens
 .\pf.ps1 selftest             # inside herdr: real herdr + each enabled agent writes a file
+python tests/web_smoke.py     # web UI: config editor on copies + HTTP guards (after web/ changes)
 ```
 
 The dry run must end with `QA PASS after 2 iteration(s)` (the fake QA fails
@@ -104,6 +107,82 @@ copy real answers (`herdr agent get <name>`) into the mock when herdr changes. T
 - [ ] Claude `--permission-mode auto` and agy `--mode auto` in a real `selftest` (the selftest now makes each
       agent run a python command, which is what the first job stalled on)
 
+## Human review step (added 2026-12-06)
+
+Why: the unicorn hanger (`jobs/20261206-223654-...`) passed QA on iteration 2,
+but its design was poor (blobby unicorn drawn as Bezier coordinates, frame
+rebuilt from primitives). QA alone cannot be the last word on taste.
+
+- After the build/QA loop the conductor writes `REVIEW.md`, sets STATUS
+  `waiting: review ...`, notifies and returns (same pattern as the judge's questions).
+- `pf revise <job> "TEXT" [--image F] [--replan]` writes `review/round-<n>.md`
+  (`mode: revise|replan`), copies images to `review/round-<n>/`, drops the phases
+  review..retro and reruns. The conductor processes every round without a
+  `round-<n>.done`: revise = builder task `prompts/revise.md`; replan = judge
+  task `prompts/replan.md` (old plan kept in `plans/plan-before-round-<n>.*`),
+  then `build.md` with the new builder. Each round then runs `qa_loop` again
+  (QA numbering continues; QA must check every feedback point).
+- `pf approve <job>` writes `review/APPROVED` and reruns: finalize, summary, retro.
+- Works on finished jobs too (revise reopens them). `<job>` accepts any unique
+  part of the id or `last`. `pf revise` refuses while STATUS is `running`.
+- Off per job with `review: off` (`pf go --review off`, inbox `review: off`)
+  or globally with `roles.human_review: false`.
+- `runs.csv` gained `review_rounds`; a revised job replaces its row.
+- The librarian treats review rounds as the most valuable evidence (retro prompt).
+
+Design quality (same day): skill `outline-2d` + `tools/trace_outline.py` (trace
+an image, an emoji such as "emoji:unicorn face", or a mesh's side view into a
+smoothed mm outline; `--pick x,y` for busy photos, `--regions N` for colour
+areas). Plan, CAD and image-to-mesh skills forbid typing coordinates for
+recognisable shapes; QA does a blind look first, scores Design (FAIL < 7) and
+tells the builder to trace instead of "drawing better Beziers".
+
+## Web UI (added 2026-12-08)
+
+`pf web [--port 8765] [--host 127.0.0.1] [--no-open] [--mock]` serves `web/static/`
+(plain HTML/JS, no build step) from `web/server.py` (standard library + pyyaml).
+
+- **One source of truth.** Every job action (run/resume, answer, approve, revise, learn)
+  spawns the same `pf.py` command, output appended to `jobs/<id>/web-run.log`
+  (the "Console" log in the UI). The pid is in `jobs/<id>/.web-run.json`, so a
+  restarted server still sees and can stop it. Children get `CREATE_NEW_PROCESS_GROUP`
+  (Windows) / a new session (POSIX): Ctrl+C on the server does not stop jobs. Stop =
+  `taskkill /T /F` on the conductor tree, optional Ctrl+C to working agents, and STATUS
+  `stopped: ...` (so `revise`/`approve` accept it). Jobs started elsewhere (a herdr pane)
+  are shown as "running outside the web UI"; when nothing in the job changed for
+  `prompt_timeout_ms` + 10 min it is flagged "Stalled?" and can be marked stopped.
+- **Live agents.** `agents.txt` (deduplicated, current `.workspace` only) →
+  `Herdr.agent_state` + `Herdr.agent_read` every 2.5 s; key presses go through the new
+  `Herdr.send_keys` (whitelist: digits, enter, esc, arrows, y/n, ctrl+c). A blocked agent
+  is also detected from `conductor.log` ("is waiting for input" without a later "dialog
+  answered").
+- **Config editor.** Reads the ```yaml block of `config/*.md`; each `key: value` line whose
+  value equals the parsed YAML at that path becomes a form field, with its inline comment
+  as the hint. A save rewrites only that line (comment kept), re-parses, validates
+  (roles name real agents, hex colours, build volume...) and backs up the old file to
+  `results/web/config-backups/`. Nested values (materials) only through the raw editor;
+  filament slots have their own table editor. `agents.<x>.enabled` uses
+  `pflib.set_agent_enabled`.
+- **Uploads** are staged in `results/web/uploads/<uuid>/` (deleted after 3 days) and
+  passed to `pf.new_job` / `pf revise --image` as paths. Run settings (PF_NOTIFY_URL,
+  PF_SLICE, PF_PANE_SHELL for runs started from the UI) live in `results/web/settings.json`.
+- **Safety.** Binds to 127.0.0.1 by default, no login. Host header must be
+  localhost/127.0.0.1 (DNS rebinding), every POST needs `X-PrintForge: 1` (blocks
+  cross-site POSTs), file paths are confined to `jobs/`, `knowledge/`, `config/`,
+  `skills/`; job .html/.svg are served as text.
+- **3D viewer** = three.js 0.170 from cdn.jsdelivr.net (import map in `index.html`): needs
+  internet once; everything else works offline. STL/3MF/OBJ(+MTL)/PLY are Z-up, GLB Y-up.
+- `--mock` sets the same environment as `pf dryrun` (mock herdr, `HERDR_ENV=1`,
+  `PF_SLICE=0`, state in `results/web/mock/`). The conductor's metrics phase still appends
+  to `knowledge/runs.csv` and feedback to `knowledge/print-feedback.md`: remove mock rows.
+
+Verified 2026-12-08 in `--mock`: new job with an upload and a file note → council →
+judge → build → QA FAIL → fix → QA PASS → review; revise with `--replan` + image and a
+text starting with `-`; approve → done; stop of a running conductor; feedback; tasks;
+config edits (one line changed, comment kept, bad values refused); every page rendered
+in headless Chrome without console errors. **Not yet verified with real herdr**: the
+agents mirror and `send-keys` with real key names (the mock accepts anything).
+
 ## First real job: what went wrong (2026-12-06)
 
 1. Claude ran with `--permission-mode acceptEdits`: file edits are approved, **shell commands are not**. The
@@ -141,18 +220,25 @@ pass (old ones, w2...w9 on 2026-12-06, must be closed by hand). `pf setup` falls
 | herdr refuses `agent prompt` while a dialog is open (`agent_blocked`) | `run_task` waits for a human, then resends |
 | `acceptEdits` blocks every shell command | agents use `auto` modes; selftest checks a python command |
 | exFAT drive: `mklink /J` fails ("Local NTFS volumes are required") | `pflib.link_skills` copies skills/ to `.claude/skills` (marker `.copied-by-printforge`), refreshed at each job start |
+| The herdr **server** (`herdr` 0.9.5, `%APPDATA%\herdr\herdr.sock`) is separate from the desktop app (`herdr-app` + its own `herdr-core`/`hc`). When the server stops (session quit, reboot), reopening the app does not restart it: `server_not_running` | run `herdr` in a terminal; `pf revise`/`approve` check herdr before recording anything |
 | Editing conductor.py while a job runs has no effect on that job | the running process keeps the old code; resume the job to pick up changes |
 
 ## Open items / ideas (in rough priority order)
 
-1. Run `.\pf.ps1 selftest` (real herdr) to confirm both auto modes run a command unattended; then resume
-   the towel-rail job (`.\pf.ps1 run 20261206-205535-wall-hook-for-a-20-mm-towel-ra`) and watch build -> QA
-   -> summary -> retro. Fix whatever the agents trip over (prompts in `herdr/prompts/`, skills).
-2. Verify the painted 3MF in Bambu Studio on the first multicolour job; record the result in LEARNINGS.
-3. Tripo multiview-to-model when the owner supplies several photos of one object.
-4. Optional: send to printer (e.g. a Bambu MCP server) behind a human approval.
-5. Golden test jobs in `tests/golden/` to measure routing/skill changes.
-6. Cost tracking per job (tokens, Tripo credits) in `knowledge/runs.csv`.
+1. Try the review loop for real on the unicorn hanger: `.\pf.ps1 revise hanger "..." --replan`
+   (the new plan should trace the unicorn and the reference outline). Watch for: does the judge
+   pick `outline-2d`, does QA's blind look name a unicorn, does REVIEW.md show what matters.
+   Run `.\pf.ps1 selftest` (real herdr) once, too: auto modes were only proven by the towel-rail job.
+2. Perspective photos (like `Percha.jpg`, a screenshot at an angle): `trace_outline.py` traces them
+   skewed. A 4-point rectification option (`--rectify`) would give true proportions.
+3. Verify the painted 3MF in Bambu Studio on the first multicolour job; record the result in LEARNINGS.
+4. Tripo multiview-to-model when the owner supplies several photos of one object.
+5. Optional: send to printer (e.g. a Bambu MCP server) behind a human approval
+   (the web UI's review/approve screen is the natural place for the button).
+6. Golden test jobs in `tests/golden/` to measure routing/skill changes.
+7. Cost tracking per job (tokens, Tripo credits) in `knowledge/runs.csv`.
+8. Web UI on real herdr: check the Agents tab mirror and that `agent send-keys` accepts
+   "1", "enter", "escape", "ctrl+c" as sent by `web/server.py` (`SAFE_KEYS`).
 
 ## Conventions
 

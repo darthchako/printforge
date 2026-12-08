@@ -3,6 +3,8 @@ Role: builder `{{AGENT}}` · Job: `{{JOB}}`
 
 Follow `{{JOB}}/plan.md`. Load the skills listed in `{{JOB}}/plan.json`
 (see `skills/INDEX.md`). Work in `{{JOB}}/work/`, deliver to `{{JOB}}/out/`.
+If `{{JOB}}/review/` exists, read every `round-*.md` in it (and open its images):
+that is the person's feedback on earlier builds, and it outranks the plan.
 
 Required outputs (definition of done in `AGENTS.md`):
 - `out/model.stl` or, for multicolour, `out/model.3mf` (+ `out/colored.ply`)

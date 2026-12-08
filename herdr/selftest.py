@@ -55,6 +55,8 @@ def check_tools():
     o = t / "o"
     steps = [
         ("tools/demo_mesh.py", "--out-dir", t),
+        ("tools/trace_outline.py", t / "figure.ply", "--view", "front", "--height", "60", "--out", t / "outline.json",
+         "--preview", t / "outline.png"),
         ("tools/mesh_check.py", t / "figure.ply", "--repair", "--orient", "auto", "--target-height", "70",
          "--export", t / "s.ply", "--out", t / "r.json"),
         ("tools/reduce_colors.py", t / "s.ply", "--mode", "palette", "--subdivide", "1.5", "--out-dir", o),
@@ -69,7 +71,7 @@ def check_tools():
             bad(f"{s[0]} failed: {err[-300:]}")
             break
     else:
-        ok(f"demo figure -> check -> colours -> 3MF -> preview -> params  ({o / 'preview.png'})")
+        ok(f"demo figure -> outline -> check -> colours -> 3MF -> preview -> params  ({o / 'preview.png'})")
     info("openscad found") if shutil.which("openscad") else info("openscad not found (optional, for OpenSCAD builds)")
     info("build123d found") if _has("build123d") else info("build123d not found (optional, recommended for CAD)")
     binary = pflib.printer_cfg().get("printer", {}).get("slicer", {}).get("binary", "")

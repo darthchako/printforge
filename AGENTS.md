@@ -25,7 +25,7 @@ at a time through a task file.
    tools live in `tools/`; improve them only when your task says so.
 4. **Use the tools, don't reinvent them.** `tools/mesh_check.py`,
    `tools/render_views.py`, `tools/reduce_colors.py`, `tools/make_3mf.py`,
-   `tools/print_params.py`, `tools/gen3d.py`. Run any of them with `--help`.
+   `tools/print_params.py`, `tools/gen3d.py`, `tools/trace_outline.py`. Run any of them with `--help`.
 5. **Commands:** run tools as `python tools/<tool>.py ...` (one line, no `\`
    line continuations: the machine may be Windows/PowerShell). Use forward
    slashes in paths.
@@ -50,7 +50,10 @@ jobs/<job-id>/
   work/               builder scratch space (scripts, intermediate meshes)
   out/                deliverables: model.stl / model.3mf, views_*.png, preview.png,
                       params.json, params.md, report.json
-  qa/iter-<n>.md      QA verdicts
+  qa/iter-<n>.md      QA verdicts (numbered across the whole job)
+  REVIEW.md           what the person should look at (written when the job pauses for review)
+  review/round-<n>.md the person's feedback on a build (+ images in review/round-<n>/);
+                      it outranks plan.md and QA. review/APPROVED = accepted
   notes.md            learnings from this job
   summary.md          final summary for the person
 ```
